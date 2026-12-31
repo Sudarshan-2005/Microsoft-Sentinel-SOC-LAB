@@ -1,0 +1,21 @@
+// Phase 07 – SOC Automation and Workbooks
+// Workspace: sentinellab-law
+
+// 1. Failed login trend – daily totals over the last 15 days
+SecurityEvent
+| where EventID == 4625
+| where TimeGenerated >= ago(15d)
+| summarize FailedLogins = count() by bin(TimeGenerated, 1d)
+| order by TimeGenerated asc
+
+// 2. Incident count by severity – last 15 days
+SecurityIncident
+| where TimeGenerated >= ago(15d)
+| summarize IncidentCount = count() by Severity
+| order by IncidentCount desc
+
+// 3. Incident count by status – last 15 days
+SecurityIncident
+| where TimeGenerated >= ago(15d)
+| summarize IncidentCount = count() by Status
+| order by IncidentCount desc

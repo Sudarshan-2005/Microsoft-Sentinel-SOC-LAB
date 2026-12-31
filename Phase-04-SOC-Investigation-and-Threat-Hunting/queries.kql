@@ -1,0 +1,221 @@
+// PHASE 04 – MICROSOFT SENTINEL KQL QUERY COLLECTION
+// Queries below are aligned to the executions shown in the linked README screenshots.
+
+// PART 1 – WINDOWS INVESTIGATION
+
+// STEP 1 – Failed logons (4625); screenshot shows 13 rows
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4625
+| project TimeGenerated, Computer, Account, IpAddress, LogonType, Activity
+| order by TimeGenerated desc
+
+// STEP 1 – Follow-up failure status/workstation detail query (separate screenshot)
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4625
+| project TimeGenerated, Account, IpAddress, LogonType, Status, SubStatus,
+          WorkstationName, ProcessName, AuthenticationPackageName
+| order by TimeGenerated desc
+
+// STEP 2 – Successful logons (4624), filtered to sentinellab; screenshot shows 6 rows
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4624
+| where Account has "sentinellab"
+| project TimeGenerated, Account, IpAddress, LogonType, WorkstationName,
+          ProcessName, AuthenticationPackageName
+| order by TimeGenerated desc
+
+// STEP 3 – Account lockout (4740)
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4740
+| project TimeGenerated, Computer, TargetUserName, TargetDomainName
+| order by TimeGenerated desc
+
+// STEP 4 – Correlate authentication by source IP, account, event and logon type
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where IpAddress == "223.181.106.76"
+| where EventID in (4624, 4625)
+| summarize EventCount = count() by Account, EventID, LogonType
+| order by EventCount desc
+
+// STEP 5 – Focused SOC_TestUser correlation; fixed 2-minute window in screenshot
+SecurityEvent
+| where TimeGenerated between (
+    datetime(2026-12-06 08:20:00) ..
+    datetime(2026-12-06 08:22:00)
+)
+| where EventID in (4624, 4625, 4740)
+| where Account contains "SOC_TestUser"
+    or TargetUserName == "SOC_TestUser"
+| project TimeGenerated, EventID, Computer,
+          Account, TargetUserName, IpAddress, LogonType
+| order by TimeGenerated asc
+
+// ADDITIONAL ACCOUNT LIFECYCLE EVENTS
+// 4720 – account created
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4720
+| project TimeGenerated, Computer, SubjectUserName, TargetUserName, EventData
+| order by TimeGenerated desc
+
+// 4722 – account enabled (query only, not visually verified)
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4722
+| project TimeGenerated, Computer, SubjectUserName, TargetUserName, EventData
+| order by TimeGenerated desc
+
+// 4723 – no records returned in the selected 24-hour window
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4723
+| project TimeGenerated, Computer, SubjectUserName, TargetUserName, EventData
+| order by TimeGenerated desc
+
+// Combined 4723/4724 query shown in screenshot; one 4724 record returned and no 4723 record
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID in (4723, 4724)
+| project TimeGenerated, Computer, EventID, Account, TargetUserName, SubjectUserName
+| order by TimeGenerated desc
+
+// 4726 – no records returned in the selected 24-hour window
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4726
+| project TimeGenerated, Computer, SubjectUserName, TargetUserName, EventData
+| order by TimeGenerated desc
+
+// 4728 – group membership event
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4728
+| project TimeGenerated, EventData
+| order by TimeGenerated desc
+
+// 4738 – user account changed
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4738
+| project TimeGenerated, Computer, EventData
+| order by TimeGenerated desc
+
+// PART 2 – PROCESS INVESTIGATION
+
+// STEP 6 – Process creation (4688); Last 24 hours selected in Sentinel time picker
+SecurityEvent
+| where EventID == 4688
+| project TimeGenerated, Computer, Account,
+          NewProcessName, Process, CommandLine
+| sort by TimeGenerated desc
+
+// STEP 7 – Parent/child process review; Last 24 hours selected in Sentinel time picker
+SecurityEvent
+| where EventID == 4688
+| project TimeGenerated, Computer, Account,
+          NewProcessName, ParentProcessName, CommandLine
+| sort by TimeGenerated desc
+
+// STEP 8 – PowerShell process hunt
+SecurityEvent
+| where EventID == 4688
+| where NewProcessName has "powershell"
+    or NewProcessName has "pwsh"
+| project TimeGenerated, Computer, Account,
+          NewProcessName, ParentProcessName, CommandLine
+| sort by TimeGenerated desc
+
+// STEP 9 – Command-line logging verification; screenshot shows this query
+SecurityEvent
+| where EventID == 4688
+| where Computer has "sentinel-win-vm"
+| where NewProcessName has "powershell"
+| where TimeGenerated > ago(30m)
+| project TimeGenerated, Account,
+          NewProcessName, ParentProcessName, CommandLine
+| order by TimeGenerated desc
+
+// STEP 9 – Additional suspicious command-line indicator hunt (query-only)
+SecurityEvent
+| where EventID == 4688
+| where isnotempty(CommandLine)
+| where CommandLine has_any (
+    "-EncodedCommand", "DownloadString", "IEX",
+    "-WindowStyle Hidden", "FromBase64String"
+)
+| project TimeGenerated, Account, NewProcessName,
+          ParentProcessName, CommandLine
+| order by TimeGenerated desc
+
+// STEP 10 – General process timeline (P2-15 screenshot)
+SecurityEvent
+| where EventID == 4688
+| where Computer has "sentinel-win-vm"
+| project TimeGenerated, Account, NewProcessName,
+          ParentProcessName, CommandLine
+| order by TimeGenerated asc
+
+// STEP 10 – Focused recent process timeline (P2-16 screenshot)
+SecurityEvent
+| where EventID == 4688
+| where Computer has "sentinel-win-vm"
+| where TimeGenerated > ago(30m)
+| project TimeGenerated, Account, NewProcessName,
+          ParentProcessName, CommandLine
+| order by TimeGenerated asc
+
+// PART 3 – THREAT HUNTING
+
+// STEP 11 – IOC lookup query
+ThreatIntelIndicators
+| where ObservableValue == "203.0.113.7"
+
+// STEP 11 – IOC detail query
+ThreatIntelIndicators
+| where ObservableValue == "203.0.113.7"
+| project TimeGenerated, ObservableValue, ThreatType,
+          Confidence, Description, SourceSystem
+
+// STEP 12 – Suspicious IP hunting
+SecurityEvent
+| where EventID in (4624, 4625)
+| where IpAddress == "223.181.106.76"
+| summarize EventCount=count() by IpAddress, Account, EventID
+| order by EventCount desc
+
+// STEP 13 – Suspicious user activity
+SecurityEvent
+| where EventID in (4624, 4625, 4740)
+| where TimeGenerated > ago(24h)
+| summarize EventCount=count() by Account, Computer, EventID
+| order by EventCount desc
+
+// STEP 15 – General investigation timeline
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID in (4624, 4625, 4688, 4740)
+| project TimeGenerated, Computer, Account, EventID,
+          IpAddress, NewProcessName, ParentProcessName, CommandLine
+| order by TimeGenerated asc
+
+// STEP 15 – SOC_TestUser timeline
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where Account has "SOC_TestUser"
+| where EventID in (4624, 4625, 4740, 4688)
+| project TimeGenerated, Account, EventID, IpAddress,
+          NewProcessName, ParentProcessName, CommandLine
+| order by TimeGenerated asc
+
+// STEP 15 – SOC_TestUser event counts
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where Account has "SOC_TestUser"
+| where EventID in (4624, 4625, 4740, 4688)
+| summarize EventCount=count() by EventID
+| order by EventID asc

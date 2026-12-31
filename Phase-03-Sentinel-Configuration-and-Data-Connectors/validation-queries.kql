@@ -1,0 +1,28 @@
+// PHASE 03 — VALIDATION QUERIES
+
+// Part 1.4 — Validate the SOC_Threat_IPs watchlist
+_GetWatchlist('SOC_Threat_IPs')
+| take 10
+
+// Part 1.7 — Find the training threat-intelligence indicator
+ThreatIntelIndicators
+| where ObservableValue == "203.0.113.7"
+| project TimeGenerated, ObservableKey, ObservableValue, Pattern, SourceSystem
+
+// Part 2.3 — Validate Windows Security Events received from the VM
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| summarize EventCount=count() by Computer
+
+// Part 3.4 — Check recent Defender alerts and incidents
+union isfuzzy=true withsource=TableName
+    SecurityAlert,
+    SecurityIncident
+| where TimeGenerated > ago(7d)
+| summarize TotalRecords=count() by TableName
+
+// Part 3.4 — Extended-time-range check used after the 7-day query
+union isfuzzy=true withsource=TableName
+    SecurityAlert,
+    SecurityIncident
+| summarize TotalRecords=count(), LatestRecord=max(TimeGenerated) by TableName

@@ -1,0 +1,127 @@
+// ============================================================
+// PHASE 02 — MICROSOFT SENTINEL KQL PRACTICE
+// Workspace: sentinellab-law | Table: SecurityEvent
+// Endpoint shown in lab: sentinel-win-vm
+// ============================================================
+
+// 01. Basic table query
+SecurityEvent
+| take 10
+
+// 02. Successful logons (Event ID 4624)
+SecurityEvent
+| where EventID == 4624
+| take 10
+
+// 03. Select investigation fields
+SecurityEvent
+| where EventID == 4624
+| project TimeGenerated, EventID, Account, LogonType, IpAddress, Computer
+
+// 04. Count records by Event ID
+SecurityEvent
+| summarize EventCount = count() by EventID
+| sort by EventCount desc
+
+// 05. Count records by account
+SecurityEvent
+| summarize EventCount = count() by Account
+| sort by EventCount desc
+| take 10
+
+// 06. Unique account values
+SecurityEvent
+| distinct Account
+
+// 07. Convert logon type values to readable labels
+SecurityEvent
+| where EventID == 4624
+| extend LogonCategory = case(
+    LogonType == 2, "Interactive",
+    LogonType == 3, "Network",
+    LogonType == 5, "Service",
+    LogonType == 10, "Remote Interactive",
+    "Other"
+)
+| project TimeGenerated, Account, LogonType, LogonCategory, Computer
+
+// 08. Events in the last 24 hours
+SecurityEvent
+| where TimeGenerated >= ago(24h)
+| project TimeGenerated, EventID, Account, Computer
+| sort by TimeGenerated desc
+
+// 09. Successful logons from the lab endpoint
+SecurityEvent
+| where EventID == 4624
+| where Computer == "sentinel-win-vm"
+| project TimeGenerated, Account, LogonType, IpAddress, Computer
+| sort by TimeGenerated desc
+
+// 10. Successful and failed logons together
+SecurityEvent
+| where EventID in (4624, 4625)
+| project TimeGenerated, EventID, Account, LogonType, IpAddress, Computer
+| sort by TimeGenerated desc
+
+// 11. Explicit time window: last 24 hours until now
+SecurityEvent
+| where TimeGenerated between (ago(24h) .. now())
+| project TimeGenerated, EventID, Account, Computer
+| take 10
+
+// 12. Exclude successful and failed logons
+SecurityEvent
+| where EventID !in (4624, 4625)
+| project TimeGenerated, EventID, Account, Computer
+| take 10
+
+// 13. Account contains the text SYSTEM
+SecurityEvent
+| where Account contains "SYSTEM"
+| project TimeGenerated, EventID, Account, Computer
+| take 10
+
+// 14. Account starts with WORKGROUP
+SecurityEvent
+| where Account startswith "WORKGROUP"
+| project TimeGenerated, EventID, Account, Computer
+| take 10
+
+// 15. Join successful logons and process creation by Computer
+// Caution: joining only on Computer can create many-to-many combinations.
+let LogonEvents = SecurityEvent
+| where EventID == 4624
+| project Computer, Account, LogonTime = TimeGenerated;
+let ProcessEvents = SecurityEvent
+| where EventID == 4688
+| project Computer, ProcessTime = TimeGenerated;
+LogonEvents
+| join kind=inner ProcessEvents on Computer
+| take 10
+
+// 16. Parse a structured sample string
+print RawText = "User=sentinellab;IP=10.0.0.5;Action=Login"
+| parse RawText with "User=" User ";IP=" IP ";Action=" Action
+| project RawText, User, IP, Action
+
+// 17. Event ID bar chart
+SecurityEvent
+| summarize EventCount = count() by EventID
+| sort by EventCount desc
+| render barchart
+
+// 18. Event volume time chart, one-hour buckets over 24 hours
+SecurityEvent
+| make-series EventCount = count() default=0
+    on TimeGenerated
+    from ago(24h) to now()
+    step 1h
+| render timechart
+
+// EXTRA SOC L1 PRACTICE — failed logons in the last 24 hours
+SecurityEvent
+| where EventID == 4625
+| where TimeGenerated >= ago(24h)
+| project TimeGenerated, Account, IpAddress, LogonType, Computer
+| sort by TimeGenerated desc

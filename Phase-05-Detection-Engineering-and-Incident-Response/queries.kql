@@ -1,0 +1,234 @@
+// Phase 05 — Detection Engineering and Incident Response
+// Workspace: sentinellab-law | Endpoint: sentinel-win-vm
+// Keep each query's time range and filters aligned with its evidence screenshot.
+
+// -----------------------------------------------------------------------------
+// PART 1 — ANALYTICS RULES
+// P1-Q01: Scheduled detection — 5 or more Event ID 4625 failures in a 5m bin.
+// Rule schedule recorded: every 5m; query period: 30m; severity: Medium.
+// -----------------------------------------------------------------------------
+SecurityEvent
+| where EventID == 4625
+| where TimeGenerated >= ago(1h)
+| summarize FailedAttempts = count(),
+            FirstSeen = min(TimeGenerated),
+            LastSeen = max(TimeGenerated)
+    by Account, IpAddress, Computer,
+       TimeWindow = bin(TimeGenerated, 5m)
+| where FailedAttempts >= 5
+| project TimeWindow, Account, IpAddress, Computer,
+          FailedAttempts, FirstSeen, LastSeen
+| order by FailedAttempts desc
+
+// P1-Q02: Three-day five-minute grouping query visible in P1-03 screenshot.
+SecurityEvent
+| where TimeGenerated >= ago(3d)
+| where EventID == 4625
+| summarize FailedAttempts = count(),
+            FirstSeen = min(TimeGenerated),
+            LastSeen = max(TimeGenerated)
+    by Account, IpAddress, Computer,
+       TimeWindow = bin(TimeGenerated, 5m)
+| order by FailedAttempts desc
+
+// P1-Q03: Below-threshold groups (<5) visible in P1-04 screenshot.
+SecurityEvent
+| where EventID == 4625
+| where TimeGenerated >= ago(3d)
+| summarize FailedAttempts = count(),
+            FirstSeen = min(TimeGenerated),
+            LastSeen = max(TimeGenerated)
+    by Account, IpAddress, Computer,
+       TimeWindow = bin(TimeGenerated, 5m)
+| where FailedAttempts < 5
+| project Account, IpAddress, Computer, TimeWindow,
+          FailedAttempts, FirstSeen, LastSeen
+| order by FailedAttempts desc
+
+// -----------------------------------------------------------------------------
+// PART 2 — INCIDENT RESPONSE / INCIDENT #2264 CONTEXT
+// -----------------------------------------------------------------------------
+// P2-Q01: Exact two-minute time-window query visible in P2-02 screenshot.
+SecurityEvent
+| where TimeGenerated between (datetime(2026-12-11 15:45:00) .. datetime(2026-12-11 15:47:00))
+| where IpAddress == "177.104.136.183"
+| where EventID in (4624, 4625)
+| project TimeGenerated, EventID, Account, IpAddress, Computer, LogonType
+| order by TimeGenerated asc
+
+// P2-Q01b: Broader 15-day failed-logon review for the incident source IP.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4625
+| where IpAddress == "177.104.136.183"
+| project TimeGenerated, Computer, Account, IpAddress,
+          LogonType, Status, SubStatus, WorkstationName
+| order by TimeGenerated desc
+
+// P2-Q02: Correlate success/failure and lockout events on the host.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where Computer == "sentinel-win-vm"
+| where EventID in (4624, 4625, 4740)
+| summarize EventCount = count()
+    by EventID, Account, IpAddress, Computer
+| order by EventCount desc
+
+// P2-Q03: Successful logons from the SYSTEM account are service context.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4624
+| where Account == "NT AUTHORITY\\SYSTEM"
+| project TimeGenerated, Computer, Account, IpAddress, LogonType
+| order by TimeGenerated desc
+
+// -----------------------------------------------------------------------------
+// PART 3 — DETECTION SCENARIOS
+// -----------------------------------------------------------------------------
+// SCENARIO 1 — BRUTE-FORCE DETECTION
+// Reuse P1-Q01. This separate query groups all 4625 attempts by source IP.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4625
+| summarize FailedAttempts = count(),
+            TargetAccounts = dcount(Account),
+            Accounts = make_set(Account, 10)
+    by IpAddress, Computer
+| order by FailedAttempts desc
+
+// SCENARIO 2 — SUSPICIOUS POWERSHELL
+// Seven-day process creation hunt; Event ID 4688.
+SecurityEvent
+| where TimeGenerated >= ago(7d)
+| where EventID == 4688
+| where NewProcessName has "powershell"
+    or CommandLine has "powershell"
+| project TimeGenerated, Computer, Account,
+          NewProcessName, CommandLine, ParentProcessName
+| order by TimeGenerated desc
+
+// Scenario 2 — suspicious command-line switch filter.
+// The reviewed run returned no matching rows in its selected time range.
+SecurityEvent
+| where TimeGenerated >= ago(7d)
+| where EventID == 4688
+| where NewProcessName has "powershell"
+    or CommandLine has "powershell"
+| where CommandLine has_any (
+    "-EncodedCommand",
+    "-enc ",
+    "-WindowStyle Hidden",
+    "-ExecutionPolicy Bypass",
+    "DownloadString",
+    "Invoke-Expression",
+    "FromBase64String",
+    "WebClient"
+)
+| project TimeGenerated, Computer, Account,
+          NewProcessName, CommandLine, ParentProcessName
+| order by TimeGenerated desc
+
+// SCENARIO 3 — SUSPICIOUS RDP LOGIN
+// Initial aggregation: successful and failed RemoteInteractive logons.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID in (4624, 4625)
+| where LogonType == 10
+| summarize EventCount = count()
+    by EventID, Account, IpAddress, Computer
+| order by EventCount desc
+
+// Scenario 3 — detailed successful RDP logons (four rows were observed).
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4624
+| where LogonType == 10
+| project TimeGenerated, Computer, Account,
+          IpAddress, WorkstationName, ProcessName
+| order by TimeGenerated desc
+
+// Scenario 3 — failed RDP logons (no matching rows in the reviewed 15d window).
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4625
+| where LogonType == 10
+| project TimeGenerated, Computer, Account, IpAddress, LogonType
+| order by TimeGenerated desc
+
+// SCENARIO 4 — ACCOUNT COMPROMISE
+// Account-level success/failure summary.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID in (4624, 4625)
+| summarize SuccessfulLogins = countif(EventID == 4624),
+            FailedLogins = countif(EventID == 4625),
+            SourceIPs = make_set(IpAddress, 10),
+            LastActivity = max(TimeGenerated)
+    by Account, Computer
+| order by FailedLogins desc
+
+// Scenario 4 — successful Administrator logons (no matching rows in reviewed run).
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4624
+| where Account has "Administrator"
+| project TimeGenerated, Account, IpAddress,
+          Computer, LogonType
+| order by TimeGenerated desc
+
+// Scenario 4 — failed attempts grouped by source IP.
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4625
+| summarize FailedAttempts = count(),
+            TargetAccounts = dcount(Account),
+            Accounts = make_set(Account, 10)
+    by IpAddress, Computer
+| order by FailedAttempts desc
+
+// Scenario 4 — successful logons from selected high-failure source IPs.
+let SuspiciousIPs = dynamic([
+    "177.104.136.183",
+    "94.26.68.60",
+    "189.222.82.60",
+    "194.180.48.162",
+    "194.180.49.141",
+    "38.43.156.201",
+    "103.98.195.86",
+    "223.181.106.76"
+]);
+SecurityEvent
+| where TimeGenerated >= ago(15d)
+| where EventID == 4624
+| where IpAddress in (SuspiciousIPs)
+| summarize SuccessfulLogins = count(),
+            Accounts = make_set(Account, 10),
+            Hosts = make_set(Computer)
+    by IpAddress
+| order by SuccessfulLogins desc
+
+// SCENARIO 5 — MALWARE ALERT TELEMETRY REVIEW
+// Inventory tables with records in the selected 30-day period.
+search *
+| where TimeGenerated >= ago(30d)
+| summarize RecordCount = count() by $table
+| order by RecordCount desc
+
+// Scenario 5 — summarize SecurityAlert by product/provider/name.
+SecurityAlert
+| where TimeGenerated >= ago(30d)
+| summarize AlertCount = count()
+    by ProductName, ProviderName, AlertName
+| order by AlertCount desc
+
+// Scenario 5 — malware-related alert-name search.
+// The reviewed run returned no matching rows in its selected 30-day window.
+SecurityAlert
+| where TimeGenerated >= ago(30d)
+| where AlertName has_any (
+    "malware", "virus", "trojan", "ransomware",
+    "malicious file", "Defender"
+)
+| project TimeGenerated, ProductName,
+          ProviderName, AlertName, Severity
+| order by TimeGenerated desc

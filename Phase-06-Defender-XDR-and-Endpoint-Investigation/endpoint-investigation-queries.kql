@@ -1,0 +1,30 @@
+// Phase 06 — Endpoint Investigation KQL reference
+// These queries use Windows SecurityEvent data in Microsoft Sentinel.
+// They are not Microsoft Defender for Endpoint Advanced Hunting queries.
+
+// 1. Windows process creation (Event ID 4688)
+SecurityEvent
+| where EventID == 4688
+| where TimeGenerated >= ago(7d)
+| project TimeGenerated, Computer, Account,
+          ParentProcessName, NewProcessName, CommandLine
+| order by TimeGenerated desc
+| take 50
+
+// 2. File/object access event availability (Event IDs 4663 and 4656)
+SecurityEvent
+| where TimeGenerated >= ago(30d)
+| where EventID in (4663, 4656)
+| summarize EventCount = count() by EventID
+| order by EventID asc
+
+// 3. Command-line process review (the lab query returned 30 records)
+SecurityEvent
+| where TimeGenerated >= ago(30d)
+| where EventID == 4688
+| where isnotempty(CommandLine)
+| where CommandLine has_any (".exe", ".dll", ".ps1", ".bat")
+| project TimeGenerated, Computer, Account,
+          ParentProcessName, NewProcessName, CommandLine
+| order by TimeGenerated desc
+| take 30
