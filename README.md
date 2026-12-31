@@ -54,17 +54,6 @@ This portfolio documents a hands-on Microsoft Sentinel SOC learning lab using Mi
 
 ➡️ [Open Phase 07](Phase-07-SOC-Automation-and-Workbooks/)
 
-## Roadmap status
-
-- **Phases 01–07:** Completed as documented in their individual folders.
-- **Phase 08 — Cloud Security:** Postponed; it is not included in this portfolio package.
-- **Phase 09 — Final project review and GitHub publishing:** This is the consolidation/review stage, not a new lab phase. No separate Phase 09 folder is required.
-
-## Repository navigation
-
-- `README.md` — project overview and phase navigation
-- `index.md` — web-friendly landing page
-- Each phase folder contains its phase documentation, `index.md`, relevant KQL files, and `Images/` evidence where applicable.
 
 ## Evidence and limitations
 
